@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video &amp; Music Downloader</title>
+<style>
+:root { color-scheme: light dark; --bg:#f5f7f6; --card:#fff; --text:#17211d; --muted:#5b6963; --line:#d5ddd9; --accent:#0b7a55; --on:#fff; --err:#b3261e }
+@media (prefers-color-scheme: dark) { :root { --bg:#111715; --card:#1a2320; --text:#e8efec; --muted:#9aaba4; --line:#33403b; --accent:#4cc798; --on:#06281c; --err:#ff9d94 } }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,sans-serif }
+main { max-width:720px; margin:0 auto; padding:clamp(32px,9vh,96px) 16px 48px }
+h1 { font-size:clamp(28px,6vw,42px); line-height:1.15; margin:0 0 8px; letter-spacing:-.02em; text-wrap:balance }
+p { margin:0 } .muted { color:var(--muted) }
+form { display:flex; gap:8px; margin:28px 0 16px }
+input { flex:1; min-width:0; font:inherit; padding:13px 14px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--text) }
+button, a.save { font:inherit; font-weight:600; padding:12px 18px; border:0; border-radius:10px; background:var(--accent); color:var(--on); cursor:pointer; text-decoration:none; white-space:nowrap }
+button:disabled { opacity:.55; cursor:default }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-top:16px }
+.video { display:flex; gap:16px } .video img { width:200px; aspect-ratio:16/9; object-fit:cover; border-radius:8px; flex:none }
+.video h2 { font-size:18px; line-height:1.35; margin:0 0 4px; overflow-wrap:anywhere }
+h3 { font-size:15px; margin:20px 0 8px }
+.options { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px }
+.options button { background:transparent; color:var(--text); border:1px solid var(--line) }
+.options button:hover { border-color:var(--accent); color:var(--accent) }
+.job { display:flex; gap:12px; align-items:center; justify-content:space-between }
+.job div { min-width:0; flex:1 } .job strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+progress { width:100%; height:8px; accent-color:var(--accent) }
+.error { color:var(--err); overflow-wrap:anywhere }
+footer { margin-top:32px; font-size:14px }
+@media (max-width:520px) { form,.video { flex-direction:column } .video img { width:100% } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Video &amp; Music Downloader</h1>
+  <p class="muted">Paste a YouTube link, then pick MP4, MP3 or M4A.</p>
+  <form id="form">
+    <input id="url" aria-label="YouTube link" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off" required autofocus>
+    <button id="go">Get video</button>
+  </form>
+  <p id="message" role="status"></p>
+  <section id="result" class="card" hidden>
+    <div class="video"><img id="thumb" alt="" referrerpolicy="no-referrer"><div><h2 id="title"></h2><p id="meta" class="muted"></p></div></div>
+    <h3>Video (MP4)</h3><div id="video" class="options"></div>
+    <h3>Audio</h3><div id="audio" class="options"></div>
+  </section>
+  <section id="jobs" aria-label="Downloads"></section>
+  <footer class="muted">Only download content you own or have permission to download. Temporary files are deleted after 1 hour.</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+const mb = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB';
+const time = s => s == null ? '' : [s / 3600, s / 60 % 60, s % 60].map(Math.floor)
+  .filter((n, i) => i || n).map((n, i) => i ? String(n).padStart(2, '0') : n).join(':');
+
+async function api(path, body) {
+  const res = await fetch(path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .catch(() => { throw new Error('Could not reach the app. Is it still running?'); });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong. Please try again.');
+  return data;
+}
+function say(text, error) { $('message').textContent = text; $('message').className = error ? 'error' : 'muted'; }
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  $('go').disabled = true; $('result').hidden = true; say('Reading video details…');
+  try {
+    const v = await api('/api/info', { url: $('url').value });
+    $('title').textContent = v.title;
+    $('meta').textContent = [v.channel, time(v.duration)].filter(Boolean).join(' · ');
+    $('thumb').hidden = !v.thumbnail; if (v.thumbnail) $('thumb').src = v.thumbnail;
+    const option = (label, kind, quality) => el('button', { type: 'button', textContent: label, onclick: () => start(v, label, kind, quality) });
+    $('video').replaceChildren(...v.resolutions.filter(r => r >= 144).map(r => option(r + 'p', 'mp4', r)));
+    $('audio').replaceChildren(...[320, 192, 128].map(q => option(`MP3 ${q}k`, 'mp3', q)), option('M4A original', 'm4a', 0));
+    $('result').hidden = false; say('');
+  } catch (err) { say(err.message, true); }
+  $('go').disabled = false;
+};
+
+async function start(video, label, kind, quality) {
+  const card = el('div', { className: 'card job' }), box = el('div');
+  const status = el('span', { className: 'muted', textContent: 'Waiting…' }), bar = el('progress', { max: 100 });
+  box.append(el('strong', { textContent: `${label} · ${video.title}` }), status, bar);
+  card.append(box); $('jobs').prepend(card);
+  try {
+    const { id } = await api('/api/jobs', { url: video.url, kind, quality });
+    for (;;) {
+      const job = await api('/api/jobs/' + id);
+      if (job.status === 'error') throw new Error(job.error);
+      if (job.status === 'done') {
+        bar.remove(); status.textContent = 'Done · ' + mb(job.size);
+        const link = el('a', { className: 'save', textContent: 'Save file', href: `/api/jobs/${id}/file`, download: job.filename });
+        card.append(link); link.click(); return;
+      }
+      if (job.status === 'downloading') {
+        if (job.percent == null) bar.removeAttribute('value'); else bar.value = job.percent;
+        status.textContent = `Downloading ${job.part === 'audio' ? 'audio' : 'video'}` +
+          (job.percent == null ? '' : ` ${Math.round(job.percent)}%`) + (job.speed ? ` · ${mb(job.speed)}/s` : '');
+      } else if (job.status === 'processing') { bar.removeAttribute('value'); status.textContent = 'Processing file…'; }
+      await new Promise(r => setTimeout(r, 700));
+    }
+  } catch (err) { bar.remove(); status.className = 'error'; status.textContent = err.message; }
+}
+</script>
+</body>
+</html>
